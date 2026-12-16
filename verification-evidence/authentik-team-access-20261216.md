@@ -49,9 +49,12 @@ account in Safari Manufacturing `bAPdkEDn7brbqTrfVsRmXZ`, workspace 3.
 
 ## Remaining live verification
 
-Authentik's admin page requires the owner's normal sign-in. Creating the Safari
-provider/client, enabling the local environment, and verifying real browser SSO
-are pending that access. Token validation tests do not constitute a live SSO test.
+The shared Authentik admin page is now signed in. The new provider form is
+prepared with default authentication, explicit consent, numeric user IDs,
+the existing signing key, and anchored local callback URLs. Saving it requires
+action-time confirmation under the browser security-access policy. Creating the
+provider/application, enabling the local environment, and verifying real browser
+SSO are pending that confirmation. Token tests do not constitute a live SSO test.
 Keep this change in draft until live sign-in is verified. The earlier ODS adoption
 feature is already merged as PR 13 and loaded by the operational local app.
 
