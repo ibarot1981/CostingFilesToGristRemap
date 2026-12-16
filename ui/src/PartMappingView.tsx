@@ -1084,6 +1084,7 @@ export function PartMappingView({ path, active = true, onOpenParts, returnSelect
               {group.semanticComparison?.status === "unchanged" && group.reviewed && group.semanticComparison.sourceHashChanged && <p className="part-semantic-stable" role="status">Relevant manufacturing evidence is unchanged; this saved Part assignment remains valid across the workbook hash change. Rates, prices, totals, formatting and document metadata are excluded.</p>}
               {(group.deletedLines || []).length > 0 && <section className="part-deleted-lines" aria-label={`Previously mapped lines removed from ${groupTitle(group)}`}>
                 <h3>Previously mapped lines absent from the workbook · {(group.deletedLines || []).length}</h3>
+                {(group.deletedLines || []).every(line => line.reviewed) && <p role="status">All listed source removals have been reviewed. This section is retained as history; it does not mean the current Part mapping is unsaved. Accepted Part requirements change only through an approved engineering revision.</p>}
                 {(group.deletedLines || []).map(line => <DeletedLineReviewCard key={line.reviewKey} line={line}
                   reason={deletedLineReasons[line.reviewKey] || ""}
                   disabled={busy || loading || !detail.schemaAvailable || !detail.associationKey

@@ -707,7 +707,7 @@ class GristPartDefinitionService:
                 def flatten_attributes(prefix: str, value: Any) -> None:
                     if isinstance(value, dict):
                         for key in sorted(value):
-                            if str(key) in {"fieldStatus", "materialWeightEvidence"}:
+                            if str(key) in {"fieldStatus", "materialWeightEvidence", "odsAdoption"}:
                                 continue
                             flatten_attributes(f"{prefix}.{key}" if prefix else str(key), value[key])
                     elif prefix:
@@ -1233,6 +1233,9 @@ class GristPartDefinitionService:
             "canReopen": not _int_ref(_fields(row).get("ReopenedDraft"))}
             for row in sorted(stale_requests, key=lambda item: str(_fields(item).get("StaleAt") or ""), reverse=True)]
         definition["canApprove"] = publication_schema_available and str(actor or "").strip().casefold() == os.getenv("SAFARI_ENGINEERING_APPROVER_USERNAME", "Irshad").strip().casefold()
+        definition["approvalAccess"] = {"currentActor": actor,
+            "requiredApprover": os.getenv("SAFARI_ENGINEERING_APPROVER_USERNAME", "Irshad").strip(),
+            "message": "Open this Part through the authenticated approver session to approve and publish. The direct local session does not supply an approver identity." if not definition["canApprove"] else ""}
         for item, row in zip(definition["pendingChangeRequests"], sorted(part_requests, key=lambda item: str(_fields(item).get("CreatedAt") or ""), reverse=True)):
             fields = _fields(row)
             if definition["canApprove"] and str(fields.get("Status") or "").casefold() == "approved" and fields.get("ApprovedBy"):
@@ -1945,6 +1948,10 @@ class GristPartDefinitionService:
 
     @_serialized
     def save_draft(self, part_id: str, payload: dict[str, Any], *, actor: str, reason: str, request_key: str) -> dict[str, Any]:
+        return self._save_draft_in_scope(part_id, payload, actor=actor, reason=reason, request_key=request_key)
+
+    def _save_draft_in_scope(self, part_id: str, payload: dict[str, Any], *, actor: str, reason: str, request_key: str) -> dict[str, Any]:
+        """Save within an already held writer scope (also used by ODS adoption)."""
         self.registry._verify_writer()
         self._require_publication_schema()
         if not isinstance(payload, dict):

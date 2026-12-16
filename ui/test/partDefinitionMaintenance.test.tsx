@@ -42,6 +42,19 @@ beforeEach(() => {
 });
 afterEach(() => {cleanup(); vi.unstubAllGlobals(); localStorage.clear();});
 
+it("labels CNC remarks correctly and explains why approval is unavailable in the local session", async () => {
+  const before = {...accepted, requirements:[{...accepted.requirements[0],family:"cnc",detail:{PlatePart:"Cover_[1.2]",ToolShopRemarks:""}}]};
+  const after = {...before,requirements:[{...before.requirements[0],detail:{PlatePart:"Cover_[1.3]",ToolShopRemarks:"New CNC clearance"}}]};
+  apiMocks.partDefinition.mockResolvedValue({...before,approvalAccess:{currentActor:"local-development",requiredApprover:"Irshad",message:"Open the authenticated approver session."},pendingChangeRequests:[{
+    key:"cr-cnc",status:"pending_approval",reason:"CNC change",before,after,impact:{dependents:[],modelCodeConfigurations:[]}
+  }]});
+  render(<PartDefinitionMaintenance partId="part-1" onSaved={vi.fn()} onCompare={vi.fn()}/>);
+  expect(await screen.findByText("CNC remarks")).toBeTruthy();
+  expect(screen.queryByText("Tool Shop remarks")).toBeNull();
+  expect(screen.getByText(/Current session: local-development/)).toBeTruthy();
+  expect(screen.queryByRole("button",{name:"Approve and publish as Irshad"})).toBeNull();
+});
+
 it("recovers an uncertain submission after reload with the exact saved key and payload", async () => {
   const draft = {draftKey:"draft-1",saveVersion:1,baseRevisionId:20,reason:"Review change",content:{
     baseRevisionId:20,applicability:accepted.applicability,requirements:accepted.requirements,components:[],purchases:[],finalizeOnPublication:false}};

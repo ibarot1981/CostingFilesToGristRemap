@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError } from "./api";
 import "./partDefinition.css";
+import { PartOdsAdoption } from "./PartOdsAdoption";
 
 type Definition = {
   partId: string; partNumber: string; revisionId: number; revisionLabel: string; revisionStatus: string;
   applicability: Record<string, any>; requirements: any[]; components: any[]; purchases: any[];
   revisionHistory: any[]; draft?: any; canApprove?: boolean; pendingChangeRequests?: any[]; staleChangeRequests?: any[]; source?: any; actions?: any;
+  approvalAccess?: { currentActor: string; requiredApprover: string; message: string };
 };
 
 const FAMILY_LABEL: Record<string, string> = { mcl: "Material Cut List", toolshop: "Tool Shop", cnc: "CNC" };
@@ -125,7 +127,7 @@ function readableChange(change: any, before: any, after: any) {
     sourcingRoute: "Sourcing route", DimensionMM: "Dimension to Cut", DimensionInches: "Dimension to Cut", DimensionText: "Dimension to Cut",
     DimensionUOM: "Cut-length unit", DimensionToCut: "Dimension to Cut", PartWeightKg: "Per Part Weight", WeightKg: "Saved total weight", WeightGrams: "Saved total weight",
     Quantity: "Normalized consumption", QuantityUOM: "Costing unit", Material: "Material To Use", MaterialDisplayName: "Material To Use",
-    ItemName: "Item name", PlatePart: "Plate part to cut", ToolShopRemarks: "Tool Shop remarks", EngineeringAttributes: "Advanced engineering attributes",
+    ItemName: "Item name", PlatePart: "Plate part to cut", ToolShopRemarks: row.family === "toolshop" ? "Tool Shop remarks" : `${FAMILY_LABEL[row.family] || "Requirement"} remarks`, EngineeringAttributes: "Advanced engineering attributes",
     Length: "Plate length", Width: "Plate width", Thickness: "Plate thickness", manufacturer: "Manufacturer", manufacturerPartNumber: "Manufacturer part number",
     description: "Description", code: "Specification code", costingUOM: "Costing unit", costingCurrency: "Currency" };
   const formatRow = (value: any) => {
@@ -171,12 +173,14 @@ function definitionContentForDiff(value: any, parts: any[] = []) {
         const attributes = JSON.parse(detail.EngineeringAttributes);
         if (attributes && typeof attributes === "object" && !Array.isArray(attributes)) {
           delete attributes.fieldStatus;
+          delete attributes.odsAdoption;
           detail.EngineeringAttributes = attributes;
         }
       } catch { /* keep unparsed legacy attributes visible */ }
     } else if (detail.EngineeringAttributes && typeof detail.EngineeringAttributes === "object") {
       detail.EngineeringAttributes = { ...detail.EngineeringAttributes };
       delete detail.EngineeringAttributes.fieldStatus;
+      delete detail.EngineeringAttributes.odsAdoption;
     }
     delete detail.fieldStatus;
     if ([detail.DimensionMM, detail.DimensionInches, detail.DimensionText, detail.DimensionUOM].some(item => item != null && String(item) !== ""))
@@ -396,9 +400,12 @@ function physicalNumberChanged(value: any, prior: any, fresh: boolean) {
 function ChangeReview({ before, after, title, parts = [] }: { before: any; after: any; title: string; parts?: any[] }) {
   const reviewBefore = definitionContentForDiff(before, parts), reviewAfter = definitionContentForDiff(after, parts);
   const changes = changeRequestDiff(reviewBefore, reviewAfter);
+  const adoptedSources = (after?.requirements || []).filter((item: any) => item.provenance?.evidence?.comparisonKey)
+    .map((item: any) => ({ key: item.requirementKey, ...item.provenance.evidence }));
   return <section className="parts-definition-diff" aria-label={title}>
     <h4>{title}</h4>
     <p>Saved before/after values from this Change Request. The table includes additions, field changes and removals.</p>
+    {adoptedSources.length > 0 && <details><summary>Reviewed ODS source evidence</summary>{adoptedSources.map((source: any) => <p key={source.key}>{source.workbookPath} · {source.sheet} row {source.sourceRow} · SHA-256 {source.sourceHash}</p>)}</details>}
     {changes.length === 0 ? <p>No definition differences were recorded.</p> : <div className="parts-definition-diff-scroll"><table>
       <thead><tr><th>Change</th><th>Family / item</th><th>Occurrence reference</th><th>Field</th><th>Before</th><th>After</th></tr></thead>
       <tbody>{changes.map((change, index) => <tr key={`${change.path}:${index}`}>
@@ -461,6 +468,7 @@ export function PartDefinitionMaintenance({ partId, onSaved, onCompare }: { part
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [odsOpen, setOdsOpen] = useState(false);
 
   async function reload() {
     setLoading(true);
@@ -522,6 +530,7 @@ export function PartDefinitionMaintenance({ partId, onSaved, onCompare }: { part
   const pending = useMemo(() => definition?.pendingChangeRequests?.[0] || null, [definition]);
   const pendingDependents = pending?.impact?.dependents || pending?.impact?.assemblies || [];
   const isFinalized = definition?.revisionStatus === "finalized";
+  useEffect(() => { if (pending) setEditing(false); }, [pending?.key]);
 
   function patchContent(update: Record<string, unknown>) {
     setContent((old: any) => ({ ...old, ...update }));
@@ -1079,11 +1088,14 @@ export function PartDefinitionMaintenance({ partId, onSaved, onCompare }: { part
     <header className="parts-definition-heading"><div><h3 tabIndex={-1}>Saved Part definition</h3><p>{definition.partNumber} · accepted Rev {definition.revisionLabel} · {definition.revisionStatus.replaceAll("_", " ")}</p></div>
       <div className="parts-definition-actions"><button type="button" className="button" onClick={() => { setEditing(true); setNotice(""); }} disabled={busy || Boolean(pending) || Boolean(pendingSave) || Boolean(pendingSubmit) || Boolean(pendingApproval) || !definition.actions?.editPart}>Edit Part</button>
         <button type="button" className="button" onClick={() => document.getElementById("part-definition-history")?.scrollIntoView({ behavior: "smooth", block: "center" })}>Revision history</button>
-        <button type="button" className="button" onClick={onCompare}>Compare with ODS</button></div></header>
+        <button type="button" className="button" disabled={busy || dirty || Boolean(pendingSave) || Boolean(pendingSubmit) || Boolean(pendingApproval)} onClick={() => setOdsOpen(true)}>Compare with ODS</button></div></header>
     {error && <p className="parts-definition-error" role="alert">{error}</p>}{notice && <p className="parts-definition-notice" role="status">{notice}</p>}
     <p className="parts-help">Safari Grist is the saved definition authority. Viewing, editing and costing use this saved definition; the recorded workbook is opened only when you explicitly compare it.</p>
     {!definition.actions?.editPart && <p className="parts-definition-notice" role="status">Part-definition maintenance tables are not installed in this Grist document yet. Existing accepted definitions remain readable.</p>}
     {definition.source?.workbookName && <p className="parts-definition-source">Origin provenance: {definition.source.workbookName} · {definition.source.sourceHash || "source hash unavailable"} · read only</p>}
+    {odsOpen && <PartOdsAdoption key={partId} partId={partId} sourcePath={definition.source?.workbookPath || ""} blocked={Boolean(pending)} onClose={() => setOdsOpen(false)} onSaved={() => {
+      setOdsOpen(false); setEditing(true); void reload(); onSaved(); setNotice("ODS changes saved as an engineering draft. Review the values, then request approval. The accepted revision is unchanged.");
+    }}/>}
 
     {pendingSave && <p className="parts-definition-error" role="alert">A draft save has an uncertain result. Editing is locked until its original payload is retried with the same request key. <button type="button" className="button" onClick={() => void retryPendingSave()} disabled={busy}>{busy ? "Retrying…" : "Retry original draft save"}</button></p>}
     {pendingSubmit && <p className="parts-definition-error" role="alert">A Change Request submission has an uncertain result. Confirm the original request before continuing. <button type="button" className="button" onClick={() => void confirmSubmission(pendingSubmit)} disabled={busy}>{busy ? "Confirming…" : "Confirm original submission"}</button></p>}
@@ -1204,6 +1216,7 @@ export function PartDefinitionMaintenance({ partId, onSaved, onCompare }: { part
         {pending.impact?.spares?.message && <p>{pending.impact.spares.message}</p>}
         {pending.impact?.unknown?.length > 0 && <p className="parts-definition-error">Impact has gaps: {pending.impact.unknown.map((item: any) => item.code).join(", ")}</p>}
         {definition.canApprove && <button type="button" className="button primary" onClick={() => void approveAndPublish()} disabled={busy || Boolean(pendingSubmit) || Boolean(pendingApproval) || pending.status === "pending_approval" && !pending.impact?.fingerprint}>{busy ? "Publishing…" : pending.approvalRecoveryKey ? "Recover saved approval" : "Approve and publish as Irshad"}</button>}
+        {!definition.canApprove && <p role="status">Approval is available here to {definition.approvalAccess?.requiredApprover || "Irshad"}. Current session: {definition.approvalAccess?.currentActor || "not authorized"}. {definition.approvalAccess?.message || "Open this Part in the authenticated approver session to approve and publish."}</p>}
       </div>}
      {(definition.staleChangeRequests || []).length > 0 && <div className="parts-definition-pending parts-definition-stale-requests">
        <h4>Change Requests returned for review</h4>
