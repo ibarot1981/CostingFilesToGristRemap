@@ -38,9 +38,9 @@ account in Safari Manufacturing `bAPdkEDn7brbqTrfVsRmXZ`, workspace 3.
 
 ## Automated validation
 
-- Backend full run: 453 tests; the first run's only failure was the expected old
-  schema-version assertion. Updated that assertion; focused 32-test schema suite
-  passed (one pre-existing skip). A final full run is recorded in local logs.
+- Backend final full run: **453 tests passed, one pre-existing skip**. The first
+  run's only failure was the expected old schema-version assertion; it was updated.
+  Focused 32-test schema and 12-test access suites also passed.
 - 12 focused access/authentication tests cover real RSA JWT verification,
   nonce/state/PKCE, persistent sessions, CSRF, identity-header spoof rejection,
   live revocation, last Admin/approver protection and configured reviewer publication.
