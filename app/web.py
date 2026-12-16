@@ -1442,6 +1442,55 @@ def save_part_definition_draft(part_id: str, request: Request, payload: dict[str
         reason=str(payload.get("reason") or ""), request_key=idempotency_key or "")
 
 
+def _part_ods_source(path: str):
+    from app.part_mapping import mapping_detail
+    repository, file_id, association, source_hash, groups = _part_context(path)
+    if not association:
+        raise PartIdentityError("PART_ODS_ASSOCIATION_REQUIRED", "Save the workbook's Product Model association before comparing ODS changes.")
+    mapping = mapping_detail(_part_mapping_store(repository), file_id=file_id, source_hash=source_hash,
+        association=association, groups=groups, refresh_parts=True)
+    source = {"path": path, "fileId": file_id, "sourceHash": source_hash,
+        "associationKey": association.id, "associationVersion": association.version,
+        "mappingVersion": mapping.get("version"), "mappingPolicyVersion": mapping.get("mappingPolicyVersion")}
+    return source, mapping
+
+
+@app.post("/api/parts/{part_id}/definition/ods-comparisons")
+def compare_part_definition_ods(part_id: str, request: Request, payload: dict[str, Any] = Body(...),
+        idempotency_key: str | None = Header(default=None, alias="Idempotency-Key")):
+    from app.part_ods_adoption import PartOdsAdoptionService
+    service = PartOdsAdoptionService(_part_definition_service())
+    path = str(payload.get("path") or "")
+    # Recover a committed comparison even when its original source is offline.
+    previous = service.definitions._find("PartRegistryRequest", "RequestKey", idempotency_key or "")
+    if previous and service.definitions._request_result(previous):
+        capture = service._capture(idempotency_key or "", part_id)
+        if capture["source"]["path"] != path:
+            raise PartIdentityError("PART_REQUEST_CONFLICT", "This comparison key belongs to another workbook.")
+        return capture
+    source, mapping = _part_ods_source(path)
+    return service.compare(part_id, source=source, mapping=mapping,
+        actor=_request_actor(request), request_key=idempotency_key or "")
+
+
+@app.post("/api/parts/{part_id}/definition/ods-adoptions")
+def adopt_part_definition_ods(part_id: str, request: Request, payload: dict[str, Any] = Body(...),
+        idempotency_key: str | None = Header(default=None, alias="Idempotency-Key")):
+    from app.part_ods_adoption import PartOdsAdoptionService
+    service = PartOdsAdoptionService(_part_definition_service())
+    def current_source():
+        capture = service._capture(str(payload.get("comparisonKey") or ""), part_id)
+        return _part_ods_source(capture["source"]["path"])[0]
+    try:
+        return service.adopt(part_id, payload, actor=_request_actor(request), request_key=idempotency_key or "",
+            current_source=current_source)
+    except PartIdentityError as exc:
+        error = _part_http_error(exc)
+        if not service.definitions._find("PartRegistryRequest", "RequestKey", idempotency_key or ""):
+            error.detail["retryDisposition"] = "safe_to_edit"
+        raise error
+
+
 @app.post("/api/parts/{part_id}/definition/change-requests")
 def submit_part_definition_change_request(part_id: str, request: Request, payload: dict[str, Any] = Body(...), idempotency_key: str | None = Header(default=None, alias="Idempotency-Key")):
     service = _part_definition_service()
