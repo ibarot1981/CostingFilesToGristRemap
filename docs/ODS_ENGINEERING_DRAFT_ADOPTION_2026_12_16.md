@@ -78,3 +78,6 @@ verification. No production Change Request is approved by this work.
   API test double with a temporary SQLite coordinator. They are not a claim of
   live-Grist acceptance. No production/source writes or operational service
   restarts were used for verification.
+
+Subsequent owner-authorized real-Grist verification passed; see
+[the exact-target persistence and recovery evidence](../verification-evidence/ods-adoption-grist-20261216.md).
