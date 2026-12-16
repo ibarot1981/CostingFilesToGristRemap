@@ -218,7 +218,7 @@ class GristClient:
             return None
         url = f"{self.base_url}/api/docs/{self.doc_id}/apply"
         try:
-            response = requests.post(url, headers={"Authorization": f"Bearer {self.api_key}"}, json={"actions": actions}, timeout=60)
+            response = requests.post(url, headers={"Authorization": f"Bearer {self.api_key}"}, json=actions, timeout=60)
         except requests.RequestException as exc:
             raise GristError(f"Could not apply Grist user actions: {exc}") from exc
         if response.status_code >= 400:

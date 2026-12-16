@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError } from "./api";
 import "./partDefinition.css";
+import { userStorage as localStorage } from "./authStorage";
 import { PartOdsAdoption } from "./PartOdsAdoption";
 
 type Definition = {
@@ -1088,7 +1089,7 @@ export function PartDefinitionMaintenance({ partId, onSaved, onCompare }: { part
     <header className="parts-definition-heading"><div><h3 tabIndex={-1}>Saved Part definition</h3><p>{definition.partNumber} · accepted Rev {definition.revisionLabel} · {definition.revisionStatus.replaceAll("_", " ")}</p></div>
       <div className="parts-definition-actions"><button type="button" className="button" onClick={() => { setEditing(true); setNotice(""); }} disabled={busy || Boolean(pending) || Boolean(pendingSave) || Boolean(pendingSubmit) || Boolean(pendingApproval) || !definition.actions?.editPart}>Edit Part</button>
         <button type="button" className="button" onClick={() => document.getElementById("part-definition-history")?.scrollIntoView({ behavior: "smooth", block: "center" })}>Revision history</button>
-        <button type="button" className="button" disabled={busy || dirty || Boolean(pendingSave) || Boolean(pendingSubmit) || Boolean(pendingApproval)} onClick={() => setOdsOpen(true)}>Compare with ODS</button></div></header>
+        <button type="button" className="button" disabled={busy || dirty || Boolean(pendingSave) || Boolean(pendingSubmit) || Boolean(pendingApproval) || definition.actions?.compareWithOds === false} onClick={() => setOdsOpen(true)}>Compare with ODS</button></div></header>
     {error && <p className="parts-definition-error" role="alert">{error}</p>}{notice && <p className="parts-definition-notice" role="status">{notice}</p>}
     <p className="parts-help">Safari Grist is the saved definition authority. Viewing, editing and costing use this saved definition; the recorded workbook is opened only when you explicitly compare it.</p>
     {!definition.actions?.editPart && <p className="parts-definition-notice" role="status">Part-definition maintenance tables are not installed in this Grist document yet. Existing accepted definitions remain readable.</p>}
@@ -1167,7 +1168,7 @@ export function PartDefinitionMaintenance({ partId, onSaved, onCompare }: { part
       <label className="parts-definition-reason">Engineering change reason<input value={reason} onChange={event => { setReason(event.target.value); setDirty(true); }}/></label>
       <div className="parts-definition-actions"><button type="button" className="button primary" onClick={() => void saveDraft()} disabled={busy || Boolean(pendingSubmit) || !reason.trim()}>{busy ? "Saving…" : "Save draft"}</button>
         <button type="button" className="button" onClick={() => { setEditing(false); setDirty(false); if (definition) setContent(definition.draft && !definition.draft.stale ? definition.draft.content : emptyContent(definition)); }} disabled={busy}>Close editor</button>
-        {definition.draft && !definition.draft.stale && <button type="button" className="button primary" onClick={() => void submitForApproval()} disabled={busy || dirty || !reason.trim()}>Request approval</button>}</div>
+        {definition.draft && !definition.draft.stale && <button type="button" className="button primary" onClick={() => void submitForApproval()} disabled={busy || dirty || !reason.trim() || definition.actions?.requestApproval === false}>Request approval</button>}</div>
     </fieldset>}
 
     {!editing && <>
@@ -1215,7 +1216,7 @@ export function PartDefinitionMaintenance({ partId, onSaved, onCompare }: { part
         {pending.impact?.modelCodeConfigurations?.length > 0 && <div className="parts-definition-impact"><h4>Current Model Code configuration closure</h4>{pending.impact.modelCodeConfigurations.map((use: any) => <article key={`${use.modelCodeRecordId}:${use.selectionIdentity || use.selectionRecordId}`}><strong>{use.modelCode || "Model Code"} · record {use.modelCodeRecordId} · selection {use.selectionIdentity || `unclassified record ${use.selectionRecordId}`}</strong><span>Configuration record {use.configurationRecordId} Rev {use.currentConfigurationRevision} → proposed Rev {use.proposedConfigurationRevision} · Part {use.partId} pinned Rev {use.partRevisionId} → proposed Rev {use.proposedPartRevisionLabel} · {use.quantity ?? "—"} {use.uom || ""} · {use.sourcingRoute || "auto"} · {use.label || "unlabeled occurrence"}{use.optionGroup ? ` · option ${use.optionGroup}` : ""}</span>{(use.dependencyPaths || []).filter((path: string[]) => path.length > 1).map((path: string[], index: number) => <small key={`${use.selectionIdentity}:${index}`}>Affected through: {path.join(" → ")}</small>)}</article>)}</div>}
         {pending.impact?.spares?.message && <p>{pending.impact.spares.message}</p>}
         {pending.impact?.unknown?.length > 0 && <p className="parts-definition-error">Impact has gaps: {pending.impact.unknown.map((item: any) => item.code).join(", ")}</p>}
-        {definition.canApprove && <button type="button" className="button primary" onClick={() => void approveAndPublish()} disabled={busy || Boolean(pendingSubmit) || Boolean(pendingApproval) || pending.status === "pending_approval" && !pending.impact?.fingerprint}>{busy ? "Publishing…" : pending.approvalRecoveryKey ? "Recover saved approval" : "Approve and publish as Irshad"}</button>}
+        {definition.canApprove && <button type="button" className="button primary" onClick={() => void approveAndPublish()} disabled={busy || Boolean(pendingSubmit) || Boolean(pendingApproval) || pending.status === "pending_approval" && !pending.impact?.fingerprint}>{busy ? "Publishing…" : pending.approvalRecoveryKey ? "Recover saved approval" : `Approve and publish as ${definition.approvalAccess?.currentActor || "Irshad"}`}</button>}
         {!definition.canApprove && <p role="status">Approval is available here to {definition.approvalAccess?.requiredApprover || "Irshad"}. Current session: {definition.approvalAccess?.currentActor || "not authorized"}. {definition.approvalAccess?.message || "Open this Part in the authenticated approver session to approve and publish."}</p>}
       </div>}
      {(definition.staleChangeRequests || []).length > 0 && <div className="parts-definition-pending parts-definition-stale-requests">

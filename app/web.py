@@ -41,6 +41,86 @@ app.add_middleware(CORSMiddleware, allow_origins=["http://127.0.0.1:4320", "http
 _repository: SafariRepository | None = None
 _part_identity_registry = None
 _spare_master_registry = None
+_oidc_sessions = None
+
+
+def _auth_sessions():
+    from app.authentication import AuthConfig, OidcSessions
+    global _oidc_sessions
+    config = AuthConfig.from_environment()
+    if _oidc_sessions is None or _oidc_sessions.config != config:
+        _oidc_sessions = OidcSessions(config)
+    return _oidc_sessions
+
+
+def _authorization_store():
+    from app.authorization import GristAuthorization
+    return GristAuthorization(_part_registry(), _auth_sessions().config.issuer)
+
+
+from app.authentication import AuthenticationMiddleware, auth_enabled
+from app.authorization import AccessError, current_access, can_approve
+app.add_middleware(AuthenticationMiddleware, sessions=_auth_sessions, authorization=_authorization_store)
+
+
+@app.exception_handler(AccessError)
+async def _access_error_handler(request: Request, exc: AccessError):
+    safe = exc.status == 422 or exc.code in {"ACCESS_SETTINGS_STALE", "LAST_ADMIN_REQUIRED", "APPROVER_REQUIRED"}
+    return JSONResponse({"detail": {"code": exc.code, "message": str(exc), "retryDisposition": "safe_to_edit" if safe else "retry_same_request"}}, status_code=exc.status)
+
+
+@app.get("/api/auth/status")
+def authentication_status(request: Request):
+    if not auth_enabled():
+        return {"enabled": False, "authenticated": False, "authorized": True}
+    sessions = _auth_sessions()
+    result = {"enabled": True, "configured": sessions.config.configured, "authenticated": False, "authorized": False}
+    if not sessions.config.configured: return result
+    session = sessions.current(request)
+    if not session: return result
+    result.update(authenticated=True, identity=session["identity"], csrfToken=session["csrf"])
+    try:
+        access = _authorization_store().resolve(session["identity"])
+    except AccessError as exc:
+        if exc.status == 503: raise
+        return {**result, "message": str(exc), "code": exc.code}
+    return {**result, "authorized": True, "csrfToken": session["csrf"], "name": access["name"],
+        "actor": access["actor"], "roles": access["roles"], "permissions": access["permissions"],
+        "legacyDraftOwner": session["identity"]["sub"] == os.getenv("SAFARI_LEGACY_DRAFT_OWNER_SUB", ""),
+        "registryUrl": sessions.config.issuer.split("/application/o/")[0] + "/if/admin/#/identity/users"}
+
+
+@app.get("/api/auth/login")
+def authentication_login(request: Request):
+    return _auth_sessions().login(request)
+
+
+@app.get("/api/auth/callback")
+def authentication_callback(request: Request):
+    try:
+        return _auth_sessions().callback(request)
+    except AccessError:
+        raise
+    except Exception as exc:
+        raise AccessError("Authentik sign-in could not be verified. Start sign-in again.", 401, "OIDC_LOGIN_FAILED") from exc
+
+
+@app.post("/api/auth/logout")
+def authentication_logout(request: Request):
+    return _auth_sessions().logout(request)
+
+
+@app.get("/api/access/settings")
+def get_access_settings(request: Request):
+    if not getattr(request.state, "safari_access", None): raise AccessError("Sign in with Authentik.", 401)
+    return _authorization_store().snapshot()
+
+
+@app.post("/api/access/settings")
+def update_access_settings(request: Request, payload: dict[str, Any] = Body(...), idempotency_key: str | None = Header(default=None, alias="Idempotency-Key")):
+    access = getattr(request.state, "safari_access", None)
+    if not access: raise AccessError("Sign in with Authentik.", 401)
+    return _authorization_store().update(access["identity"], payload, idempotency_key or "")
 
 
 @app.exception_handler(PartIdentityError)
@@ -61,7 +141,7 @@ async def _spare_registry_error_handler(request: Request, exc: SpareRegistryErro
 def health(request: Request) -> dict[str, Any]:
     repository = _get_repository()
     grist_writes_enabled = repository.adapter_name == "grist-safari"
-    return {"status": "ok", "mode": "local" if repository.adapter_name == "in-memory" else "grist", "adapter": repository.adapter_name, "user": _request_user(request), "catalogAvailable": _catalog_path().exists(), "projectRoot": str(PROJECT_ROOT), "costingRoot": str(_costing_root()), "writeEnabled": grist_writes_enabled}
+    return {"status": "ok", "mode": "local" if repository.adapter_name == "in-memory" else "grist", "adapter": repository.adapter_name, "user": "anonymous" if auth_enabled() else _request_user(request), "catalogAvailable": _catalog_path().exists(), "projectRoot": str(PROJECT_ROOT), "costingRoot": str(_costing_root()), "writeEnabled": grist_writes_enabled}
 
 
 @app.get("/api/catalog/summary")
@@ -349,8 +429,29 @@ def _part_definition_service():
     if not isinstance(registry, GristPartRegistry):
         raise _error(503, "PART_GRIST_REQUIRED", "Direct Part-definition maintenance requires the configured Safari Manufacturing Grist adapter.")
     from app.safari_master_import import load_local_material_weight_catalog
+    def fresh_access():
+        access = current_access.get()
+        return _authorization_store().resolve(access["identity"]) if access else None
+    def approval_authorizer(actor, change_request):
+        access = fresh_access()
+        return bool(access and access["actor"] == actor and can_approve(access, change_request))
+    def permission_checker(permission, actor):
+        access = current_access.get()
+        return bool(access and access["actor"] == actor and permission in access["permissions"])
+    def approval_evidence(change_request):
+        from app.grist_types import canonical_grist_json_cell
+        access = fresh_access()
+        if not access: raise AccessError("Authenticated approval evidence is required.", 401)
+        if not can_approve(access, change_request): raise AccessError("Your engineering approval permission changed. Reload before approving.")
+        return {"ApprovedByAuthentikId": str(access["identity"]["sub"]), "AuthorizationEvidence": canonical_grist_json_cell({
+            "issuer": access["identity"]["issuer"], "authentikUserId": str(access["identity"]["sub"]),
+            "teamId": access["teamId"], "roles": access["roles"], "policyVersion": access["policyVersion"], "policy": access["approvalPolicy"]})}
     return GristPartDefinitionService(registry, material_weight_catalog_provider=lambda: load_local_material_weight_catalog(
-        registry.client, coordinator_id=getattr(registry, "coordinator_id", None)))
+        registry.client, coordinator_id=getattr(registry, "coordinator_id", None)),
+        approval_authorizer=approval_authorizer if auth_enabled() else None,
+        permission_checker=permission_checker if auth_enabled() else None,
+        approval_evidence_provider=approval_evidence if auth_enabled() else None,
+        submission_identity_provider=(lambda: {"SubmittedByAuthentikId": str(current_access.get()["identity"]["sub"])}) if auth_enabled() else None)
 
 
 def _part_baseline_service():
@@ -1962,7 +2063,7 @@ def source_revision_apply(issue_id: str, request: Request, payload: dict[str, An
     if issue is None or not issue.costing_file_id:
         raise _error(404, "ISSUE_NOT_FOUND", "Source revision issue was not found.")
     actor = _request_actor(request)
-    if actor.strip().casefold() != "irshad":
+    if not ("reconciliation.manage" in current_access.get()["permissions"] if auth_enabled() and current_access.get() else actor.strip().casefold() == "irshad"):
         raise _error(403, "APPROVER_NOT_AUTHORIZED", "Only Irshad may accept source revisions during Phase 0.")
     try:
         expected_issue_version = int(payload.get("expectedIssueVersion", 0))
@@ -2006,7 +2107,7 @@ def identity_cleanup_preview(payload: dict[str, Any] = Body(default={})) -> dict
 @app.post("/api/reconciliation/identity-cleanup/apply")
 def identity_cleanup_apply(request: Request, payload: dict[str, Any] = Body(...), idempotency_key: str | None = Header(default=None, alias="Idempotency-Key")) -> dict[str, Any]:
     actor = _request_actor(request)
-    if actor.strip().casefold() != "irshad":
+    if not ("reconciliation.manage" in current_access.get()["permissions"] if auth_enabled() and current_access.get() else actor.strip().casefold() == "irshad"):
         raise _error(403, "APPROVER_NOT_AUTHORIZED", "Only Irshad may approve identity cleanup during Phase 0.")
     try:
         result = _get_repository().apply_identity_cleanup(str(payload.get("modelId") or ""), str(payload.get("canonicalModelId") or ""), issue_id=str(payload.get("issueId") or ""), actor=actor, reason=str(payload.get("reason") or ""), expected_issue_version=int(payload.get("expectedIssueVersion", 0)), idempotency_key=idempotency_key)
@@ -2932,6 +3033,8 @@ def _load_cached_files(query: str, directory: str, offset: int, limit: int) -> d
 
 
 def _proposal_from_payload(payload: dict[str, Any]) -> AssociationProposal:
+    if current_access.get():
+        payload = {**payload, "actor": current_access.get()["actor"]}
     file_id = str(payload.get("fileId") or payload.get("file_id") or "")
     if not file_id and payload.get("path"):
         file_id = _register_file(str(payload["path"]))
@@ -3078,6 +3181,11 @@ def _formula_cells(path: Path, sheet_name: str, start_row: int, start_col: int, 
 
 
 def _request_user(request: Request) -> dict[str, str]:
+    access = getattr(request.state, "safari_access", None)
+    if access:
+        return {"id": access["identity"]["sub"], "username": access["actor"], "email": access["identity"]["email"]}
+    if auth_enabled():
+        raise AccessError("An authenticated Team identity is required.", 401, "AUTHENTICATION_REQUIRED")
     return {"id": request.headers.get("x-authentik-uid", "local-development"), "username": request.headers.get("x-authentik-username", "Local user"), "email": request.headers.get("x-authentik-email", "")}
 
 

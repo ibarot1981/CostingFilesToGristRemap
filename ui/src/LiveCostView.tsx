@@ -309,3 +309,4 @@ function ProcessRateCapture({ line, currency, onSaved }: { line: any; currency: 
     {open && <div className="live-rate-form"><p>The rate is stored as a dated, sourced CostingProcessRate in Safari Grist.</p><label>Rate<input type="number" min="0" step="any" value={rate} onChange={event => setRate(event.target.value)}/></label><label>Rate unit<input value={uom} onChange={event => setUom(event.target.value)}/></label><label>Source reference<input value={source} onChange={event => setSource(event.target.value)}/></label><label>Reason<input value={reason} onChange={event => setReason(event.target.value)}/></label><button className="button primary" disabled={busy || !rate || !uom.trim() || !source.trim() || !reason.trim()} onClick={() => void save()}>{attempt ? "Retry same rate" : "Save sourced process rate"}</button>{error && <p role="alert">{error}</p>}</div>}
   </div>;
 }
+import { userStorage as localStorage } from "./authStorage";

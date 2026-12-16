@@ -367,7 +367,7 @@ class Phase0Tests(unittest.TestCase):
 
         plan = plan_schema(client, "safari-doc", workspace_id="ws1")
 
-        self.assertEqual(SCHEMA_VERSION, "safari-one-time-master-rates-grist-2026-11-25.v23")
+        self.assertEqual(SCHEMA_VERSION, "safari-authentik-team-access-grist-2026-12-16.v24")
         self.assertEqual(plan.create_tables, ())
         self.assertEqual(plan.update_columns, ())
         additions = {item["tableId"]: item["columns"] for item in plan.add_columns}
