@@ -47,18 +47,29 @@ account in Safari Manufacturing `bAPdkEDn7brbqTrfVsRmXZ`, workspace 3.
 - Frontend: all 179 Vitest tests and 2 standalone view-model tests passed.
 - TypeScript checking and Vite production build passed.
 
-## Remaining live verification
+## Live sign-in verification
 
-The shared Authentik admin page is now signed in. The new provider form is
-prepared with default authentication, explicit consent, numeric user IDs,
-the existing signing key, and anchored local callback URLs. Saving it requires
-action-time confirmation under the browser security-access policy. Creating the
-provider/application, enabling the local environment, and verifying real browser
-SSO are pending that confirmation. Token tests do not constitute a live SSO test.
-Keep this change in draft until live sign-in is verified. The earlier ODS adoption
-feature is already merged as PR 13 and loaded by the operational local app.
+The owner saved the Authentik provider and application. Readback confirmed
+`Safari Manufacturing OIDC` provider 5 is assigned to application
+`safari-manufacturing`, with the expected per-application issuer, existing signing
+key, confidential client and numeric user-ID subject mode.
+
+The disposable app on port 4360 completed real authorization-code/PKCE login
+through the existing Authentik browser session. Its UI displayed **Irshad — Admin,
+Approver**, loaded Grist Team and the single-approval policy, and required no new
+password. Seey Payroll on port 4325 also returned through its existing OIDC client
+to an authenticated page as the same Authentik account, without a password prompt.
+Petty Cash's local port 5177 refused connection, so that app was not directly tested.
+
+Live testing caught a Vite proxy host-header rewrite causing repeated canonical
+login redirects. Preserving the original browser host with `changeOrigin: false`
+fixed it; the repeat browser flow succeeded. Direct readback confirmed a single
+303 redirect to Authentik and a bound login cookie. API access logging is disabled
+so callback authorization codes are not logged.
+
+The earlier ODS adoption feature is already merged as PR 13. No real engineering
+Change Request was approved during SSO verification.
 
 Backups, scripts and detailed logs are retained outside Git under
-`C:/Users/ibaro/.codex/backups/safari-auth-20261216/`. The disposable QA document is
-retained for the remaining live login check and will be moved to recoverable
-Trash after verification.
+`C:/Users/ibaro/.codex/backups/safari-auth-20261216/`. The disposable QA document will
+be moved to recoverable Trash after production sign-in verification.

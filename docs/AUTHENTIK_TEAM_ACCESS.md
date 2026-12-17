@@ -42,6 +42,10 @@ can sign into the other apps through that same identity-provider session.
    account. Confirm both Safari access and the shared-session login from another
    app; do not approve a real engineering change as a test.
 
+The UI proxy must preserve the browser's original host header. The included Vite
+configuration uses `changeOrigin: false`; rewriting it to the backend port causes
+the canonical login-host check to redirect repeatedly.
+
 ## Maintaining access
 
 Irshad is initially Admin and Approver. In **Users & permissions**, add existing
