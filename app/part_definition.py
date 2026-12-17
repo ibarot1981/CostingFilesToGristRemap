@@ -90,13 +90,22 @@ def _next_revision_label(value: Any) -> str:
 class GristPartDefinitionService:
     """Read editable definitions, save drafts and publish approved successors."""
 
-    def __init__(self, registry: GristPartRegistry, *, material_weight_catalog_provider=None):
+    def __init__(self, registry: GristPartRegistry, *, material_weight_catalog_provider=None, approval_authorizer=None, permission_checker=None, approval_evidence_provider=None, submission_identity_provider=None):
         self.registry = registry
         self.client = registry.client
         self.features = GristPartFeatures(registry)
         self.material_weight_catalog_provider = material_weight_catalog_provider
+        self.approval_authorizer = approval_authorizer
+        self.permission_checker = permission_checker
+        self.approval_evidence_provider = approval_evidence_provider
+        self.submission_identity_provider = submission_identity_provider
         self._material_weight_catalog_cache: dict[str, Any] | None = None
         self._material_mapping_cache: dict[str, Any] | None = None
+
+    def _can_approve(self, actor: str, change_request=None) -> bool:
+        if self.approval_authorizer is not None:
+            return bool(self.approval_authorizer(actor, change_request))
+        return str(actor or "").strip().casefold() == os.getenv("SAFARI_ENGINEERING_APPROVER_USERNAME", "Irshad").strip().casefold()
 
     def _material_mapping(self) -> dict[str, Any]:
         if self._material_mapping_cache is None:
@@ -361,7 +370,7 @@ class GristPartDefinitionService:
         """Record an approver-reviewed source binding, optionally capturing its canonical Safari identity."""
         self.registry._verify_writer()
         self._check_established(self._current_revision(part_id))
-        if str(actor or "").strip().casefold() != os.getenv("SAFARI_ENGINEERING_APPROVER_USERNAME", "Irshad").strip().casefold():
+        if not (self.permission_checker("materials.manage", actor) if self.permission_checker else self._can_approve(actor)):
             raise PartIdentityError("PART_MATERIAL_BINDING_REVIEWER_REQUIRED", "A material master binding must be reviewed by the configured engineering approver.")
         master_ref = _int_ref(source_master_id)
         safari_ref = _int_ref(material_id)
@@ -915,7 +924,7 @@ class GristPartDefinitionService:
         part_record_id = int(part["id"])
         change_requests = self._optional_rows("PartEngineeringChangeRequest")
         journals = self._optional_rows("PartDefinitionPublication")
-        can_recover = str(actor or "").strip().casefold() == os.getenv("SAFARI_ENGINEERING_APPROVER_USERNAME", "Irshad").strip().casefold()
+        can_recover = self._can_approve(actor)
         items = []
         for journal in journals:
             fields = _fields(journal)
@@ -1232,10 +1241,14 @@ class GristPartDefinitionService:
             "impact": _json_cell(_fields(row).get("ImpactPreview")) or {},
             "canReopen": not _int_ref(_fields(row).get("ReopenedDraft"))}
             for row in sorted(stale_requests, key=lambda item: str(_fields(item).get("StaleAt") or ""), reverse=True)]
-        definition["canApprove"] = publication_schema_available and str(actor or "").strip().casefold() == os.getenv("SAFARI_ENGINEERING_APPROVER_USERNAME", "Irshad").strip().casefold()
+        pending_fields = _fields(sorted(part_requests, key=lambda item: str(_fields(item).get("CreatedAt") or ""), reverse=True)[0]) if part_requests else None
+        definition["canApprove"] = publication_schema_available and self._can_approve(actor, pending_fields)
         definition["approvalAccess"] = {"currentActor": actor,
             "requiredApprover": os.getenv("SAFARI_ENGINEERING_APPROVER_USERNAME", "Irshad").strip(),
             "message": "Open this Part through the authenticated approver session to approve and publish. The direct local session does not supply an approver identity." if not definition["canApprove"] else ""}
+        if self.approval_authorizer:
+            definition["approvalAccess"].update(requiredApprover="the configured engineering approvers",
+                message="Your current Team permissions and engineering approval policy determine access. An administrator can change them in Users & permissions." if not definition["canApprove"] else "")
         for item, row in zip(definition["pendingChangeRequests"], sorted(part_requests, key=lambda item: str(_fields(item).get("CreatedAt") or ""), reverse=True)):
             fields = _fields(row)
             if definition["canApprove"] and str(fields.get("Status") or "").casefold() == "approved" and fields.get("ApprovedBy"):
@@ -1244,6 +1257,9 @@ class GristPartDefinitionService:
         definition["actions"] = {"editPart": publication_schema_available, "revisionHistory": True, "compareWithOds": True,
             "publicationSchemaAvailable": publication_schema_available,
             "comparisonSourceAvailable": bool(definition["source"].get("workbookPath"))}
+        if self.permission_checker:
+            definition["actions"].update(editPart=publication_schema_available and self.permission_checker("parts.write", actor),
+                compareWithOds=self.permission_checker("parts.write", actor), requestApproval=self.permission_checker("engineering.submit", actor))
         return definition
 
     def options(self, part_id: str) -> dict[str, Any]:
@@ -2373,6 +2389,7 @@ class GristPartDefinitionService:
                 "BaseRevision": saved["baseRevisionId"], "Status": "pending_approval", "Reason": reason.strip(),
                 "BeforeDefinition": canonical_grist_json_cell(saved["before"]), "AfterDefinition": canonical_grist_json_cell(saved["after"]),
                 "ImpactPreview": canonical_grist_json_cell(saved["impact"]), "ImpactFingerprint": saved["impact"]["fingerprint"],
+                **(self.submission_identity_provider() if self.submission_identity_provider else {}),
                 "InitiatedBy": actor.strip(), "CreatedAt": frozen["createdAt"], "RequestKey": request_key,
                 "RequestFingerprint": saved["requestFingerprint"]})
         if cr:
@@ -2457,6 +2474,7 @@ class GristPartDefinitionService:
             "BaseRevision": base_id, "Status": "pending_approval", "Reason": reason.strip(),
             "BeforeDefinition": canonical_grist_json_cell(before), "AfterDefinition": canonical_grist_json_cell(content),
             "ImpactPreview": canonical_grist_json_cell(impact), "ImpactFingerprint": impact["fingerprint"],
+            **(self.submission_identity_provider() if self.submission_identity_provider else {}),
             "InitiatedBy": actor.strip(), "CreatedAt": grist_datetime(utc_now()), "RequestKey": request_key,
             "RequestFingerprint": operation_fingerprint})
         self.client.update_table_records("PartDefinitionDraft", [{"id": int(draft["id"]), "fields": {
@@ -2726,9 +2744,8 @@ class GristPartDefinitionService:
             raise PartIdentityError("PART_CHANGE_REQUEST_NOT_FOUND", "The submitted Part Change Request no longer exists.")
         if not actor.strip() or not request_key.strip():
             raise PartIdentityError("PART_APPROVAL_INPUT_REQUIRED", "A trusted approver and idempotency key are required.")
-        required_approver = os.getenv("SAFARI_ENGINEERING_APPROVER_USERNAME", "Irshad").strip().casefold()
-        if actor.strip().casefold() != required_approver:
-            raise PartIdentityError("PART_CHANGE_REQUEST_APPROVER_REQUIRED", "Only the currently designated Irshad engineering approver can approve Part-definition publication.")
+        if not self._can_approve(actor, _fields(cr)):
+            raise PartIdentityError("PART_CHANGE_REQUEST_APPROVER_REQUIRED", "Your current Team permissions and engineering approval policy do not allow this approval.")
         fields = _fields(cr)
         operation_fingerprint = request_fingerprint([change_request_key, actor.strip(), request_key])
         publication_key = str(fields.get("PublicationKey") or f"part-definition-publication:{request_fingerprint(change_request_key)}")
@@ -2796,9 +2813,10 @@ class GristPartDefinitionService:
                 raise
             approved_at = fields.get("ApprovedAt") or grist_datetime(utc_now())
             if not fields.get("ApprovedBy"):
+                authorization_evidence = self.approval_evidence_provider(fields) if self.approval_evidence_provider else {}
                 self.client.update_table_records("PartEngineeringChangeRequest", [{"id": int(cr["id"]), "fields": {
                     "Status": "approved", "ApprovedBy": actor.strip(), "ApprovedAt": approved_at, "RequestKey": request_key,
-                    "RequestFingerprint": operation_fingerprint}}])
+                    "RequestFingerprint": operation_fingerprint, **authorization_evidence}}])
                 cr = self._find("PartEngineeringChangeRequest", "ChangeRequestKey", change_request_key) or cr
             plan_fingerprint = request_fingerprint(plan)
             journal = self.registry._ensure_keyed("PartDefinitionPublication", "PublicationKey", publication_key, {

@@ -20,6 +20,7 @@ from app.exceptions import (
 
 
 SAFARI_DOCUMENT_NAME = "Safari Manufacturing"
+SAFARI_QA_PREFIXES = ("QA - one-time-safari-master-rates-20261125 - ", "QA - Safari ODS adoption and authorization - ")
 
 
 @dataclass(frozen=True)
@@ -264,7 +265,7 @@ def validate_safari_document(document: GristDocument, *, workspace_id: str, lega
         raise GristValidationError("Target document metadata did not include a document ID.")
     explicit_qa = bool(qa_document_id and qa_label and document.id == qa_document_id
         and qa_document_id not in {"bAPdkEDn7brbqTrfVsRmXZ", "cPCjjr9oCzhWC7z8vJbcky"}
-        and qa_label.startswith("QA - one-time-safari-master-rates-20261125 - "))
+        and qa_label.startswith(SAFARI_QA_PREFIXES))
     if explicit_qa:
         if document.name != qa_label:
             raise GristValidationError("QA target document name must exactly match its explicit QA label.")

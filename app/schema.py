@@ -7,10 +7,10 @@ import os
 from typing import Any
 
 from app.exceptions import GristValidationError
-from app.grist_admin import GristAdminClient, SAFARI_DOCUMENT_NAME, validate_safari_document
+from app.grist_admin import GristAdminClient, SAFARI_DOCUMENT_NAME, SAFARI_QA_PREFIXES, validate_safari_document
 
 
-SCHEMA_VERSION = "safari-one-time-master-rates-grist-2026-11-25.v23"
+SCHEMA_VERSION = "safari-authentik-team-access-grist-2026-12-16.v24"
 FOUNDATION_TABLES: tuple[dict[str, Any], ...] = (
     {"id": "Product", "name": "Product", "columns": [{"id": "Name", "type": "Text"}, {"id": "SourceFile", "type": "Text"}, {"id": "SourceRow", "type": "Numeric"}, {"id": "Active", "type": "Bool"}]},
     {"id": "ProductModel", "name": "Product Model", "columns": [{"id": "Product", "type": "Ref:Product"}, {"id": "ModelNumber", "type": "Text"}, {"id": "Name", "type": "Text"}, {"id": "LegacySparesOnly", "type": "Bool"}, {"id": "SourceFile", "type": "Text"}, {"id": "SourceRow", "type": "Numeric"}, {"id": "Active", "type": "Bool"}, {"id": "SupersededById", "type": "Text"}, {"id": "SupersededAt", "type": "DateTime"}]},
@@ -88,6 +88,11 @@ def _merge_table_definitions(tables: tuple[dict[str, Any], ...]) -> tuple[dict[s
 
 
 FOUNDATION_TABLES = _merge_table_definitions(FOUNDATION_TABLES)
+
+from app.authorization import ACCESS_COLUMNS
+FOUNDATION_TABLES = _merge_table_definitions((*FOUNDATION_TABLES,
+    *(_table(name, fields) for name, fields in ACCESS_COLUMNS.items()),
+    _table("PartEngineeringChangeRequest", {"SubmittedByAuthentikId": "Text", "ApprovedByAuthentikId": "Text", "AuthorizationEvidence": "Any"})))
 
 # Imported identities are created once using a deterministic source identity.
 FOUNDATION_TABLES += (
@@ -241,7 +246,7 @@ def validate_schema_target(document_id: str, *, document_name: str, legacy_doc_i
     qa_label = os.getenv("SAFARI_QA_TARGET_LABEL", "").strip()
     explicit_qa = (document_id == qa_document_id and bool(qa_workspace_id)
         and qa_workspace_id == configured_workspace_id and document_name == qa_label
-        and qa_label.startswith("QA - one-time-safari-master-rates-20261125 - ")
+        and qa_label.startswith(SAFARI_QA_PREFIXES)
         and document_id not in {"bAPdkEDn7brbqTrfVsRmXZ", "cPCjjr9oCzhWC7z8vJbcky"})
     if not document_id or (document_name != SAFARI_DOCUMENT_NAME and not explicit_qa):
         raise GristValidationError("Schema apply requires an explicitly validated Safari Manufacturing document.")

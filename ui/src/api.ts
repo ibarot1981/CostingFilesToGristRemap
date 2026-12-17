@@ -1,4 +1,6 @@
 import type { AssociationState, AssociationValidation, CatalogSummary, CostingReview, DirectoryProductMapping, ExplorerItem, MappedFile, ModelCode, Preview, Product, ProductModel, ReconciliationIssue } from "./types";
+let csrfToken = "";
+export function setCsrfToken(value: string) { csrfToken = value; }
 
 async function get<T>(path: string, signal?: AbortSignal): Promise<T> {
   const response = await fetch(path, signal ? { signal } : undefined);
@@ -15,7 +17,7 @@ async function send<T>(path: string, body: unknown, headers: Record<string, stri
     controller?.abort();
   }, timeoutMs) : null;
   try {
-    const response = await fetch(path, { method, headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(body), ...(controller ? { signal: controller.signal } : {}) });
+    const response = await fetch(path, { method, headers: { "Content-Type": "application/json", ...(csrfToken ? {"X-CSRF-Token":csrfToken} : {}), ...headers }, body: JSON.stringify(body), ...(controller ? { signal: controller.signal } : {}) });
     const payload = await response.json();
     if (!response.ok) throw apiError(payload, response.status);
     return payload;
@@ -43,6 +45,7 @@ export type RetryDisposition = "safe_to_edit" | "refresh_required" | "retry_same
 const RETRY_DISPOSITIONS: RetryDisposition[] = ["safe_to_edit", "refresh_required", "retry_same_request"];
 
 function apiError(payload: any, status: number): ApiError {
+  if (typeof window !== "undefined" && (status === 401 || payload?.detail?.code === "CSRF_INVALID")) window.dispatchEvent(new Event("safari-auth-refresh"));
   const detail = payload?.detail;
   const code = typeof detail?.code === "string" ? `${detail.code}: ` : "";
   const message = typeof detail?.message === "string" ? detail.message : typeof detail === "string" ? detail : `Request failed (${status})`;
@@ -51,6 +54,10 @@ function apiError(payload: any, status: number): ApiError {
 }
 
 export const api = {
+  authenticationStatus: () => get<any>("/api/auth/status"),
+  signOut: () => send<any>("/api/auth/logout", {}),
+  accessSettings: () => get<any>("/api/access/settings"),
+  updateAccessSettings: (payload: unknown, key: string) => send<any>("/api/access/settings", payload, {"Idempotency-Key":key}),
   parts: (search = "", scope = "", targetId = "") => get<any>(`/api/parts?${new URLSearchParams({ search, scope, target_id: targetId })}`),
   searchParts: (query = "", offset = 0, limit = 30, path = "", signal?: AbortSignal) => get<any>(`/api/parts/search?${new URLSearchParams({ query, offset: String(offset), limit: String(limit), path })}`, signal),
   partScopeTargets: () => get<any>("/api/parts/scope-targets"),

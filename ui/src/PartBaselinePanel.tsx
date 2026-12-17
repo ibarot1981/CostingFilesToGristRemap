@@ -372,3 +372,4 @@ function PartReplacementLookup({ path, disabled, onSelect }: { path: string; dis
     {resultsFor === query.trim() && results.length > 0 && <ul role="listbox">{results.filter(item => item.selectable && !item.duplicateName).map(part => <li key={part.id}><button type="button" role="option" disabled={disabled} onClick={() => { onSelect(part); setQuery(`${part.partNumber} · ${part.name}`); setResults([]); setResultsFor(""); }}>{part.partNumber} · {part.name}</button></li>)}</ul>}
   </div>;
 }
+import { userStorage as localStorage } from "./authStorage";

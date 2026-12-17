@@ -5,6 +5,7 @@ import { api } from "./api";
 import { PartBaselinePanel } from "./PartBaselinePanel";
 import { MAPPING_PART_CREATE_ATTEMPT_KEY, PartCreationForm, restoredMappingPartCreateAttempt, type ExistingPart, type PartCreateAttempt, type PartCreationOrigin } from "./PartCreationForm";
 import "./partMapping.css";
+import { userStorage as localStorage } from "./authStorage";
 
 export type Part = { id: string; name: string; description?: string; variant?: string; selectable: boolean; duplicateName: boolean; partNumber?: string | null; engineeringRevision?: string | null; manufacturingBaselineStatus?: string; status?: string; publishStatus?: string; legacy?: boolean; outOfScopeCodes?: { id: string; code: string }[] };
 type SourceRow = { sheet: string; row: number; fields: Record<string, unknown>; sourceHeaders: Record<string, string>; sourceHeaderCells: Record<string, string>; sourceCells: Record<string, { cell?: string }>; headerRow?: number; availableFields: string[]; lineKey?: string; semanticEvidence?: { fingerprint?: string }; part?: Part | null; reviewed?: boolean; explicitlyUnassigned?: boolean; previousAssignment?: PreviousAssignment | null; semanticComparison?: SemanticComparison };
